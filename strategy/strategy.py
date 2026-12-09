@@ -45,9 +45,24 @@ HISTORY_FILEPATH = f"{tmppath}/history.json"
 SET_VOLTAGE_FILEPATH = f"{tmppath}/set_voltage"
 SET_CURRENT_FILEPATH = f"{tmppath}/set_current"
 
+# Communication Failure Detection
+COMMUNICATION_FAILURE_DELAY = 300.0 # [s] (300 Seconds = 5 Minutes)
+COMMUNICATION_FAILURE_SAFE_VOLTAGE = 54.0 # [VDC]
+COMMUNICATION_FAILURE_SAFE_VOLTAGE_MIN = 52.0 # [VDC]
+COMMUNICATION_FAILURE_SAFE_VOLTAGE_MAX = 54.0 # [VDC]
+
+# Disabled for now, update_interval needs to be set to a lower value in ESPHome Configuration File (default is 60s)
+# See https://esphome.io/components/sensor/uptime/
+COMMUNICATION_FAILURE_UPTIME_SENSOR_MINIMUM = 0.0 # [s] Ideally set to half the Execution Interval of the Strategy
+
 # Battery Settings
-CHARGE_PROTECTION_VOLTAGE_SLEW_RATE_MAX_PER_ITERATION = 0.1  # [VDC/iteration]
-CHARGE_PROTECTION_VOLTAGE_SLEW_RATE_MAX_PER_SECOND = 0.1/60.0  # [VDC/iteration]
+NUMBER_BATTERIES_IN_PARALLEL = 4 # [Batteries]
+
+# 2026-12-09: decreased CHARGE_PROTECTION_VOLTAGE_SLEW_RATE_MAX_PER_ITERATION from 0.1 VDC/iteration to 0.025 VDC/iteration
+CHARGE_PROTECTION_VOLTAGE_SLEW_RATE_MAX_PER_ITERATION = 0.025  # [VDC/iteration]
+
+# 2026-12-09: decreased CHARGE_PROTECTION_VOLTAGE_SLEW_RATE_MAX_PER_ITERATION from 0.1/60.0 VDC/iteration to 0.025/60 VDC/iteration
+CHARGE_PROTECTION_VOLTAGE_SLEW_RATE_MAX_PER_SECOND = 0.025/60.0  # [VDC/iteration]
 
 CHARGE_PROTECTION_CURRENT_SLEW_RATE_MAX_PER_ITERATION = 10  # [ADC/iteration]
 CHARGE_PROTECTION_CURRENT_SLEW_RATE_MAX_PER_SECOND = 10/60.0  # [ADC/iteration]
@@ -82,9 +97,24 @@ MQTT_TOPICS["jk-bms-bat02_state_of_charge"] = 'jk-bms-bat02/sensor/jk-bms-bat02_
 MQTT_TOPICS["jk-bms-bat03_state_of_charge"] = 'jk-bms-bat03/sensor/jk-bms-bat03_state_of_charge/state'
 MQTT_TOPICS["jk-bms-bat04_state_of_charge"] = 'jk-bms-bat04/sensor/jk-bms-bat04_state_of_charge/state'
 
+MQTT_TOPICS['jk-bms-bat01_current_sntp_local_time__timestamp_'] = 'jk-bms-bat01/sensor/jk-bms-bat01_current_sntp_local_time__timestamp_/state'
+MQTT_TOPICS['jk-bms-bat02_current_sntp_local_time__timestamp_'] = 'jk-bms-bat02/sensor/jk-bms-bat02_current_sntp_local_time__timestamp_/state'
+MQTT_TOPICS['jk-bms-bat03_current_sntp_local_time__timestamp_'] = 'jk-bms-bat03/sensor/jk-bms-bat03_current_sntp_local_time__timestamp_/state'
+MQTT_TOPICS['jk-bms-bat04_current_sntp_local_time__timestamp_'] = 'jk-bms-bat04/sensor/jk-bms-bat04_current_sntp_local_time__timestamp_/state'
+
+MQTT_TOPICS['jk-bms-bat01_current_home_assistant_local_time__timestamp_'] = 'jk-bms-bat01/sensor/jk-bms-bat01_current_home_assistant_local_time__timestamp_/state'
+MQTT_TOPICS['jk-bms-bat02_current_home_assistant_local_time__timestamp_'] = 'jk-bms-bat02/sensor/jk-bms-bat02_current_home_assistant_local_time__timestamp_/state'
+MQTT_TOPICS['jk-bms-bat03_current_home_assistant_local_time__timestamp_'] = 'jk-bms-bat03/sensor/jk-bms-bat03_current_home_assistant_local_time__timestamp_/state'
+MQTT_TOPICS['jk-bms-bat04_current_home_assistant_local_time__timestamp_'] = 'jk-bms-bat04/sensor/jk-bms-bat04_current_home_assistant_local_time__timestamp_/state'
+
+MQTT_TOPICS['jk-bms-bat01_uptime_sensor'] = 'jk-bms-bat01/sensor/jk-bms-bat01_uptime_sensor/state'
+MQTT_TOPICS['jk-bms-bat02_uptime_sensor'] = 'jk-bms-bat02/sensor/jk-bms-bat02_uptime_sensor/state'
+MQTT_TOPICS['jk-bms-bat03_uptime_sensor'] = 'jk-bms-bat03/sensor/jk-bms-bat03_uptime_sensor/state'
+MQTT_TOPICS['jk-bms-bat04_uptime_sensor'] = 'jk-bms-bat04/sensor/jk-bms-bat04_uptime_sensor/state'
+
 # Define Requested Charge Voltage Variable
 # bms_requested_charge_voltage = 51.0 # VDC (Default Value)
-bms_requested_charge_voltage_offset_value = -0.2   # VDC (Fixed)
+bms_requested_charge_voltage_offset_value = -0.3   # VDC (Fixed)
 # bms_requested_charge_voltage_offset_value = 0.0  # VDC (Fixed)
 
 
@@ -130,7 +160,7 @@ def subscribe(client: mqtt_client , data):
 
         data[data_field] = topic_value
 
-        # Echo
+        # Debug
         print(f'Received {topic_name}: {topic_value}')
 
 
@@ -204,10 +234,26 @@ def init_measurement_scheme() -> None:
     # Add Fields
 
     # Controller Reference Voltage
-    data['jk-bms-bat02_requested_charge_voltage'] = float(51.2)
+    data['jk-bms-bat02_requested_charge_voltage'] = float(51.6)
 
     # Controller Reference Current
     data['jk-bms-bat02_requested_charge_current'] = float(50.0)
+
+    # Save Time obtained from ESP32 Device in order to detect Connectivity Issues
+    data['jk-bms-bat01_current_sntp_local_time__timestamp_'] = 0
+    data['jk-bms-bat02_current_sntp_local_time__timestamp_'] = 0
+    data['jk-bms-bat03_current_sntp_local_time__timestamp_'] = 0
+    data['jk-bms-bat04_current_sntp_local_time__timestamp_'] = 0
+
+    data['jk-bms-bat01_current_home_assistant_local_time__timestamp_'] = 0
+    data['jk-bms-bat02_current_home_assistant_local_time__timestamp_'] = 0
+    data['jk-bms-bat03_current_home_assistant_local_time__timestamp_'] = 0
+    data['jk-bms-bat04_current_home_assistant_local_time__timestamp_'] = 0
+
+    data['jk-bms-bat01_uptime_sensor'] = float(0.0)
+    data['jk-bms-bat02_uptime_sensor'] = float(0.0)
+    data['jk-bms-bat03_uptime_sensor'] = float(0.0)
+    data['jk-bms-bat04_uptime_sensor'] = float(0.0)
 
     # BMS Measurements
     data['jk-bms-bat01_min_cell_voltage'] = float(2.50)
@@ -272,6 +318,15 @@ def init_history_fields(history_dict: dict) -> None:
     init_history_field(history_dict, 'time_formatted', '')
     init_history_field(history_dict, 'time_delta')
 
+    init_history_field(history_dict, 'max_esp32_sntp_timestamp')
+    init_history_field(history_dict, 'min_esp32_sntp_timestamp')
+    init_history_field(history_dict, 'error_esp32_sntp_timestamp')
+    init_history_field(history_dict, 'max_esp32_home_assistant_timestamp')
+    init_history_field(history_dict, 'min_esp32_home_assistant_timestamp')
+    init_history_field(history_dict, 'error_esp32_home_assistant_timestamp')
+    init_history_field(history_dict, 'delta_esp32_uptime_sensor', history_value=[0]*NUMBER_BATTERIES_IN_PARALLEL)
+    init_history_field(history_dict, 'array_esp32_uptime_sensor', history_value=[0]*NUMBER_BATTERIES_IN_PARALLEL)
+
     init_history_field(history_dict, 'slew_rate_set_current')
     init_history_field(history_dict, 'slew_rate_set_voltage')
 
@@ -329,7 +384,7 @@ def shift_history() -> None:
 
 
 # Get History Parameter
-def get_history_data(parameter: str, count: int = HISTORY_LENGTH) -> list[float]:
+def get_history_data(parameter: str, count: int = HISTORY_LENGTH) -> list[float] | list[list[float]]:
     return [history_data[index].get(parameter) for index in range(HISTORY_LENGTH-count, HISTORY_LENGTH-1, 1)]
 
 # Load History File from JSON File
@@ -419,18 +474,29 @@ def strategy_iteration() -> None:
     # Init Scheme
     data = init_measurement_scheme()
 
-    # Initialize MQTT Connection
-    client = connect_mqtt()
-    subscribe(client, data)
+    # Mark Communication
+    communication_success = True
 
-    # Start MQTT Loop and Fetch MQTT Data
-    client.loop_start()
+    try:
+        # Initialize MQTT Connection
+        client = connect_mqtt()
+        subscribe(client, data)
 
-    # Wait 5 Seconds (enough to get MQTT State Topic a few Times)
-    time.sleep(5)
+        # Start MQTT Loop and Fetch MQTT Data
+        client.loop_start()
 
-    # Stop MQTT Loop
-    client.loop_stop()
+        # Wait 5 Seconds (enough to get MQTT State Topic a few Times)
+        time.sleep(5)
+
+        # Stop MQTT Loop
+        client.loop_stop()
+
+    except Exception as e:
+        print("WARNING: MQTT Communication enountered an Error")
+        print(e)
+
+        # Mark Communication Failure
+        communication_success = False
 
     # Get current date and time
     now = datetime.now() # current date and time
@@ -469,7 +535,7 @@ def strategy_iteration() -> None:
         excel_data_df = pd.read_excel(reference_file, sheet_name=0)
 
         # Debug contents
-        # print(excel_data_df)
+        print(excel_data_df)
 
         # Make a copy of the instance
         df = excel_data_df
@@ -498,7 +564,7 @@ def strategy_iteration() -> None:
         print("Using Default Values")
 
         # Use Default Value for Voltage
-        set_voltage_raw = 51.2
+        set_voltage_raw = 51.6
 
     # Load History File
     history_data = load_history()
@@ -543,6 +609,41 @@ def strategy_iteration() -> None:
                             data['jk_bms_bat04_total_voltage']
                             ]
 
+    array_sntp_timestamp = [
+                                data['jk-bms-bat01_current_sntp_local_time__timestamp_'],
+                                data['jk-bms-bat02_current_sntp_local_time__timestamp_'],
+                                data['jk-bms-bat03_current_sntp_local_time__timestamp_'],
+                                data['jk-bms-bat04_current_sntp_local_time__timestamp_'],
+                           ]
+
+    array_home_assistant_timestamp = [
+                                        data['jk-bms-bat01_current_home_assistant_local_time__timestamp_'],
+                                        data['jk-bms-bat02_current_home_assistant_local_time__timestamp_'],
+                                        data['jk-bms-bat03_current_home_assistant_local_time__timestamp_'],
+                                        data['jk-bms-bat04_current_home_assistant_local_time__timestamp_'],
+                                     ]
+
+    array_esp32_uptime_sensor = [
+                            data['jk-bms-bat01_uptime_sensor'],
+                            data['jk-bms-bat02_uptime_sensor'],
+                            data['jk-bms-bat03_uptime_sensor'],
+                            data['jk-bms-bat04_uptime_sensor'],
+                            ]
+
+    max_esp32_sntp_timestamp = max(array_sntp_timestamp)
+    min_esp32_sntp_timestamp = min(array_sntp_timestamp)
+    max_esp32_sntp_formatted = datetime.fromtimestamp(max_esp32_sntp_timestamp).strftime("%Y-%m-%d-%Hh%Mm%Ss")
+    min_esp32_sntp_formatted = datetime.fromtimestamp(min_esp32_sntp_timestamp).strftime("%Y-%m-%d-%Hh%Mm%Ss")
+
+    error_esp32_sntp_timestamp = max([abs(time_unix-max_esp32_sntp_timestamp), abs(time_unix-min_esp32_sntp_timestamp)])
+
+    max_esp32_home_assistant_timestamp = max(array_home_assistant_timestamp)
+    min_esp32_home_assistant_timestamp = min(array_home_assistant_timestamp)
+    max_esp32_home_assistant_formatted = datetime.fromtimestamp(max_esp32_home_assistant_timestamp).strftime("%Y-%m-%d-%Hh%Mm%Ss")
+    min_esp32_home_assistant_formatted = datetime.fromtimestamp(min_esp32_home_assistant_timestamp).strftime("%Y-%m-%d-%Hh%Mm%Ss")
+
+    error_esp32_home_assistant_timestamp = max([abs(time_unix-max_esp32_home_assistant_timestamp), abs(time_unix-min_esp32_home_assistant_timestamp)])
+
     max_state_of_charge = max(array_state_of_charge)
     min_state_of_charge = min(array_state_of_charge)
 
@@ -559,12 +660,33 @@ def strategy_iteration() -> None:
     print(f"Requested Charge Voltage (BMS): {bms_requested_charge_voltage} VDC")
     print(f"Requested Charge Current (BMS): {bms_requested_charge_current} ADC")
 
+    print(f"ESP32 SNTP Time: {min_esp32_sntp_formatted} ... {max_esp32_sntp_formatted}")
+    print(f"ESP32 Home Assistant Time: {min_esp32_home_assistant_formatted} ... {max_esp32_home_assistant_formatted}")
+
+    print(f"ESP32 SNTP Time Error: {error_esp32_sntp_timestamp} Seconds")
+    print(f"ESP32 Home Assistant Time Error: {error_esp32_home_assistant_timestamp} Seconds")
+
+    # Set Voltage to a Fail-Safe Value if ESP32 Timestamp Error is too High = Communication Loss
+    if abs(error_esp32_sntp_timestamp) > COMMUNICATION_FAILURE_DELAY or abs(error_esp32_home_assistant_timestamp) > COMMUNICATION_FAILURE_DELAY:
+        print(f"Communication Failure (Timestamp): Error is {abs(error_esp32_sntp_timestamp)}")
+
+        if set_voltage_raw > COMMUNICATION_FAILURE_SAFE_VOLTAGE_MAX:
+            print("Output Voltage set to Fail-Safe Value of {COMMUNICATION_FAILURE_SAFE_VOLTAGE_MAX}")
+            set_voltage_raw = COMMUNICATION_FAILURE_SAFE_VOLTAGE_MAX
+
+        elif set_voltage_raw < COMMUNICATION_FAILURE_SAFE_VOLTAGE_MIN:
+            print("Output Voltage set to Fail-Safe Value of {COMMUNICATION_FAILURE_SAFE_VOLTAGE_MIN}")
+            set_voltage_raw = COMMUNICATION_FAILURE_SAFE_VOLTAGE_MIN
+
+        else:
+            print("Output Voltage left to User-Set Value of {set_voltage_raw}, since within [{COMMUNICATION_FAILURE_SAFE_VOLTAGE_MIN}, {COMMUNICATION_FAILURE_SAFE_VOLTAGE_MAX}]") 
+
     # Reduce Voltage if requested by BMS
+    if communication_success is True:
+        if set_voltage_raw > (bms_requested_charge_voltage + bms_requested_charge_voltage_offset_value):
+            print(f'BMS Voltage Control: Output Voltage tuned down from {set_voltage_raw} to {bms_requested_charge_voltage + bms_requested_charge_voltage_offset_value}')
 
-    if set_voltage_raw > (bms_requested_charge_voltage + bms_requested_charge_voltage_offset_value):
-        print(f'Output Voltage tuned down from {set_voltage_raw} to {bms_requested_charge_voltage + bms_requested_charge_voltage_offset_value}')
-
-        set_voltage_raw = bms_requested_charge_voltage + bms_requested_charge_voltage_offset_value
+            set_voltage_raw = bms_requested_charge_voltage + bms_requested_charge_voltage_offset_value
 
     # Reduce Voltage if we are already near the Top of the Charge Curve, i.e. if SOC > 99% OR V_Cell_Max > 3.50 VDC
     # !! DISABLE SOC LIMITATION BY SETTING IT > 100.0 !!
@@ -572,11 +694,12 @@ def strategy_iteration() -> None:
     # !! NEED TO IMPLEMENT A SLEW-RATE LIMITATION in order to be able to ramp up the Voltage Again if SOC is "HIGH" !!
     # !! Need therefore to save the History to a Temporary File in order to know the Previous Value !!
     # !! Otherwise the Balancer will turn off Immediately :( !!
-    if max_state_of_charge > 999.0 or max_cell_voltage > 3.52:
+    # 2026-12-09: threshold reduced from 3.52 VDC/cell to 3.50 VDC/cell
+    if max_state_of_charge > 999.0 or max_cell_voltage > 3.50:
         safe_voltage = 54.6
 
         if safe_voltage < set_voltage_raw:
-            print(f'Output Voltage tuned down from {set_voltage_raw} to {min([set_voltage_raw, safe_voltage])}')
+            print(f'Strategy Control (near Top of Charge Curve): Output Voltage tuned down from {set_voltage_raw} to {min([set_voltage_raw, safe_voltage])}')
 
         set_voltage_raw = min([set_voltage_raw, safe_voltage])
 
@@ -584,7 +707,7 @@ def strategy_iteration() -> None:
         safe_voltage = 51.6
 
         if safe_voltage > set_voltage_raw:
-            print(f'Output Voltage tuned up from {set_voltage_raw} to {max([set_voltage_raw, safe_voltage])}')
+            print(f'Strategy Control (near Bottom of Charge Curve): Output Voltage tuned up from {set_voltage_raw} to {max([set_voltage_raw, safe_voltage])}')
 
         set_voltage_raw = max([set_voltage_raw, safe_voltage])
 
@@ -592,18 +715,55 @@ def strategy_iteration() -> None:
     set_voltage_raw_history = get_history_data("set_voltage_raw")
     set_current_raw_history = get_history_data("set_current_raw")
     time_unix_history = get_history_data("time_unix")
+    array_esp32_uptime_sensor_history = get_history_data("array_esp32_uptime_sensor")
+
+    if len(array_esp32_uptime_sensor_history) == 1:
+        array_esp32_uptime_sensor_history = [array_esp32_uptime_sensor_history]
+
+    print(f"History for array_esp32_uptime_sensor_history: {array_esp32_uptime_sensor_history}")
+    print(f"array_esp32_uptime_sensor: {array_esp32_uptime_sensor}")
+    print(f"array_esp32_uptime_sensor_history[-1]: {array_esp32_uptime_sensor_history[-1]}")
 
     # Delta Values
     delta_set_voltage = set_voltage_raw - set_voltage_raw_history[-1]
     delta_set_current = set_current_raw - set_current_raw_history[-1]
-    delta_time_unix = time_unix - time_unix_history[-1]
+    delta_time_unix = time_unix - time_unix_history[-1] # might need to get an OLD History Point since it might not be frequently updated
+    delta_esp32_uptime_sensor = [0]*NUMBER_BATTERIES_IN_PARALLEL
+    
+    for b in range(0,NUMBER_BATTERIES_IN_PARALLEL):
+        delta_esp32_uptime_sensor[b] = array_esp32_uptime_sensor[b] - array_esp32_uptime_sensor_history[-1][b]
+
+    print(f"delta_esp32_uptime_sensor: {delta_esp32_uptime_sensor}")
+
+    # Set Voltage to a Fail-Safe Value if ESP32 Uptime Sensor Delta is too Low = Communication Loss
+    communication_failure_delta_value = min([delta_esp32_uptime_sensor[b] for b in range(0,NUMBER_BATTERIES_IN_PARALLEL)])
+    # if min([delta_esp32_uptime_sensor[b] for b in range(0,NUMBER_BATTERIES_IN_PARALLEL)]) < COMMUNICATION_FAILURE_UPTIME_SENSOR_MINIMUM:
+    if communication_failure_delta_value < COMMUNICATION_FAILURE_UPTIME_SENSOR_MINIMUM:
+        #print(f'Communication Failure (Uptime Sensor): Output Voltage set to Fail-Safe Value of {COMMUNICATION_FAILURE_SAFE_VOLTAGE}')
+        #set_voltage_raw = COMMUNICATION_FAILURE_SAFE_VOLTAGE
+        print(f"Communication Failure (Uptime Sensor): Error is {communication_failure_delta_value}")
+
+        if set_voltage_raw > COMMUNICATION_FAILURE_SAFE_VOLTAGE_MAX:
+            print("Output Voltage set to Fail-Safe Value of {COMMUNICATION_FAILURE_SAFE_VOLTAGE_MAX}")
+            set_voltage_raw = COMMUNICATION_FAILURE_SAFE_VOLTAGE_MAX
+
+        elif set_voltage_raw < COMMUNICATION_FAILURE_SAFE_VOLTAGE_MIN:
+            print("Output Voltage set to Fail-Safe Value of {COMMUNICATION_FAILURE_SAFE_VOLTAGE_MIN}")
+            set_voltage_raw = COMMUNICATION_FAILURE_SAFE_VOLTAGE_MIN
+
+        else:
+            print("Output Voltage left to User-Set Value of {set_voltage_raw}, since within [{COMMUNICATION_FAILURE_SAFE_VOLTAGE_MIN}, {COMMUNICATION_FAILURE_SAFE_VOLTAGE_MAX}]") 
+
+
 
     # Calculate Slew Rate
     set_voltage_slew_rate = round(delta_set_voltage/delta_time_unix, 6)
     set_current_slew_rate = round(delta_set_current/delta_time_unix, 6)
 
     # Limit Charge Slew Rate if max_cell_voltage is high
-    if max_cell_voltage > 3.45:
+    # Keep in Mind that Emerson/Vertiv Charger can take approx. 60 Seconds to react to Value Change
+    # 2026-12-09: decreased value from 3.45 VDC/cell to 3.44 VDC/cell
+    if max_cell_voltage > 3.44:
         # Echo
         print("Charge Voltage slew Rate Control")
         print(f"\tDelta Set Voltage = {delta_set_voltage} [VDC]")
@@ -674,6 +834,19 @@ def strategy_iteration() -> None:
 
     add_history(index=history_index, parameter='slew_rate_set_voltage' , value=set_voltage_slew_rate)
     add_history(index=history_index, parameter='slew_rate_set_current' , value=set_current_slew_rate)
+
+
+    add_history(index=history_index, parameter='max_esp32_sntp_timestamp', value=max_esp32_home_assistant_timestamp)
+    add_history(index=history_index, parameter='min_esp32_sntp_timestamp', value=min_esp32_home_assistant_timestamp)
+    add_history(index=history_index, parameter='error_esp32_sntp_timestamp', value=error_esp32_sntp_timestamp)
+
+    add_history(index=history_index, parameter='max_esp32_home_assistant_timestamp', value=max_esp32_home_assistant_timestamp)
+    add_history(index=history_index, parameter='min_esp32_home_assistant_timestamp', value=min_esp32_home_assistant_timestamp)
+    add_history(index=history_index, parameter='error_esp32_home_assistant_timestamp', value=error_esp32_home_assistant_timestamp)
+
+    add_history(index=history_index, parameter='array_esp32_uptime_sensor', value=array_esp32_uptime_sensor)
+    add_history(index=history_index, parameter='delta_esp32_uptime_sensor', value=delta_esp32_uptime_sensor)
+    
 
     # Update History File
     update_history(history_data=history_data)
